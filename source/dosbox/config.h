@@ -29,6 +29,12 @@
 /* Enable some heavy debugging options */
 #define C_HEAVY_DEBUG 0
 
+#ifdef HW_RVL
+#define C_PNPBIOS 0
+#else
+#define C_PNPBIOS 1
+#endif
+
 /* The type of cpu this host has */
 #define C_TARGETCPU POWERPC
 
