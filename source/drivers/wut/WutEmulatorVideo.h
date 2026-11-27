@@ -26,6 +26,7 @@ class WutEmulatorVideo : public EmulatorVideoDriver
 		void stopVideo() override;
 		void presentFrame(const uint16_t* pixels, int width, int height, int pitch) override;
 		bool isReadyToPresent() const override;
+		int getMaxFrameDimension() const override { return 1280; }
 		void setPixelAspect(float scaleX, float scaleY) override;
 		EmulatorVideoCapabilities getCapabilities() const override;
 		bool getCanvasRect(float* x, float* y, float* w, float* h) override;
