@@ -22,6 +22,9 @@
 #include "bios.h"
 #include "bios_disk.h"
 #include "regs.h"
+#if C_FDC
+#include "cpu.h"
+#endif
 #include "mem.h"
 #include "dos_inc.h" /* for Drives[] */
 #include "../dos/drives.h"
@@ -57,8 +60,40 @@ void CMOS_SetRegister(Bitu regNr, Bit8u val); //For setting equipment word
 
 /* 2 floppys and 2 harddrives, max */
 imageDisk *imageDiskList[MAX_DISK_IMAGES];
+#if C_FDC
+bool imageDiskChange[MAX_DISK_IMAGES];
+#endif
 imageDisk *diskSwap[MAX_SWAPPABLE_DISKS];
 Bit32s swapPosition;
+#if C_FDC
+Bitu floppyparm0, floppyparm1;
+#endif
+
+#if C_FDC
+void updateFloppyDPT(void) {
+	for (unsigned int fi=0;fi < 2;fi++) {
+		PhysPt tp = CALLBACK_PhysPointer(fi==0 ? floppyparm0 : floppyparm1);
+		Bit32u tmpheads = 2, tmpcyl = 80, tmpsect = 18, tmpsize = 512;
+		if (imageDiskList[fi])
+			imageDiskList[fi]->Get_Geometry(&tmpheads, &tmpcyl, &tmpsect, &tmpsize);
+		else if (fi != 0) {
+			for (unsigned int i=0;i < 11;i++) phys_writeb(tp+i,0);
+			continue;
+		}
+		phys_writeb(tp+0,0xAF);
+		phys_writeb(tp+1,0x02);
+		phys_writeb(tp+2,0x25);
+		phys_writeb(tp+3,(Bit8u)(tmpsize==128?0:tmpsize==256?1:tmpsize==1024?3:tmpsize==2048?4:2));
+		phys_writeb(tp+4,(Bit8u)tmpsect);
+		phys_writeb(tp+5,0x1B);
+		phys_writeb(tp+6,0xFF);
+		phys_writeb(tp+7,0x6C);
+		phys_writeb(tp+8,0xF6);
+		phys_writeb(tp+9,0x0F);
+		phys_writeb(tp+10,0x08);
+	}
+}
+#endif
 
 void updateDPT(void) {
 	Bit32u tmpheads, tmpcyl, tmpsect, tmpsize;
@@ -121,6 +156,9 @@ void swapInDisks(void) {
 		if(diskSwap[swapPos] != NULL) {
 			LOG_MSG("Loaded disk %d from swaplist position %d - \"%s\"", diskcount, swapPos, diskSwap[swapPos]->diskname);
 			imageDiskList[diskcount] = diskSwap[swapPos];
+#if C_FDC
+			imageDiskChange[diskcount] = true;
+#endif
 			diskcount++;
 		}
 		swapPos++;
@@ -386,6 +424,16 @@ static Bitu INT13_DiskHandler(void) {
 			return CBRET_NONE;
 		}
 
+#if C_FDC
+		if (drivenum < 2 && imageDiskChange[drivenum]) {
+			imageDiskChange[drivenum] = false;
+			last_status = 0x06;
+			reg_ah = last_status;
+			CALLBACK_SCF(true);
+			return CBRET_NONE;
+		}
+#endif
+
 		segat = SegValue(es);
 		bufptr = reg_bx;
 		for(i=0;i<reg_al;i++) {
@@ -411,8 +459,17 @@ static Bitu INT13_DiskHandler(void) {
 			reg_ah = 0xff;
 			CALLBACK_SCF(true);
 			return CBRET_NONE;
-        }                     
+        }
 
+#if C_FDC
+		if (drivenum < 2 && imageDiskChange[drivenum]) {
+			imageDiskChange[drivenum] = false;
+			last_status = 0x06;
+			reg_ah = last_status;
+			CALLBACK_SCF(true);
+			return CBRET_NONE;
+		}
+#endif
 
 		bufptr = reg_bx;
 		for(i=0;i<reg_al;i++) {
@@ -475,6 +532,22 @@ static Bitu INT13_DiskHandler(void) {
 		break;
 	case 0x08: /* Get drive parameters */
 		if(driveInactive(drivenum)) {
+#if C_FDC
+			if(drivenum == 0) {
+				reg_ax = 0x00;
+				reg_bl = 4;
+				reg_ch = 79;
+				reg_cl = 18;
+				reg_dh = 1;
+				reg_dl = 1;
+				last_status = 0x00;
+				PhysPt fp = CALLBACK_PhysPointer(floppyparm0);
+				reg_di = fp & 0xFu;
+				CPU_SetSegGeneral(es,fp >> 4u);
+				CALLBACK_SCF(false);
+				return CBRET_NONE;
+			}
+#endif
 			last_status = 0x07;
 			reg_ah = last_status;
 			CALLBACK_SCF(true);
@@ -500,6 +573,13 @@ static Bitu INT13_DiskHandler(void) {
 			reg_dl = 0;
 			if(imageDiskList[0] != NULL) reg_dl++;
 			if(imageDiskList[1] != NULL) reg_dl++;
+#if C_FDC
+			if (drivenum < 2) {
+				PhysPt fp = CALLBACK_PhysPointer(drivenum==0 ? floppyparm0 : floppyparm1);
+				reg_di = fp & 0xFu;
+				CPU_SetSegGeneral(es,fp >> 4u);
+			}
+#endif
 		}
 		CALLBACK_SCF(false);
 		break;
@@ -522,7 +602,11 @@ static Bitu INT13_DiskHandler(void) {
 			Bit64u largesize = tmpheads*tmpcyl*tmpsect*tmpsize;
 			largesize/=512;
 			Bit32u ts = static_cast<Bit32u>(largesize);
+			#if C_FDC
+			reg_ah = (drivenum <2)?2:3; //With 2 for floppy MSDOS starts calling int 13 ah 16
+#else
 			reg_ah = (drivenum <2)?1:3; //With 2 for floppy MSDOS starts calling int 13 ah 16
+#endif
 			if(reg_ah == 3) {
 				reg_cx = static_cast<Bit16u>(ts >>16);
 				reg_dx = static_cast<Bit16u>(ts & 0xffff);
@@ -532,7 +616,11 @@ static Bitu INT13_DiskHandler(void) {
 			if (drivenum <DOS_DRIVES && (Drives[drivenum] != 0 || drivenum <2)) {
 				if (drivenum <2) {
 					//TODO use actual size (using 1.44 for now).
+#if C_FDC
+					reg_ah = 0x2;
+#else
 					reg_ah = 0x1; // type
+#endif
 //					reg_cx = 0;
 //					reg_dx = 2880; //Only set size for harddrives.
 				} else {
@@ -549,6 +637,33 @@ static Bitu INT13_DiskHandler(void) {
 			}
 		}
 		break;
+#if C_FDC
+	case 0x16:
+		if(driveInactive(drivenum)) {
+			last_status = 0x80;
+			reg_ah = last_status;
+			CALLBACK_SCF(true);
+		}
+		else if (drivenum < 2) {
+			if (imageDiskChange[drivenum]) {
+				imageDiskChange[drivenum] = false;
+				last_status = 0x06; // change line active
+				reg_ah = last_status;
+				CALLBACK_SCF(true);
+			}
+			else {
+				last_status = 0x00; // no change
+				reg_ah = last_status;
+				CALLBACK_SCF(false);
+			}
+		}
+		else {
+			last_status = 0x06; // not supported (because it's a hard drive)
+			reg_ah = last_status;
+			CALLBACK_SCF(true);
+		}
+		break;
+#endif
 	case 0x17: /* Set disk type for format */
 		/* Pirates! needs this to load */
 		killRead = true;
@@ -584,6 +699,13 @@ void BIOS_SetupDisks(void) {
 
 	RealSetVec(0x41,CALLBACK_RealPointer(diskparm0));
 	RealSetVec(0x46,CALLBACK_RealPointer(diskparm1));
+
+#if C_FDC
+	floppyparm0 = CALLBACK_Allocate();
+	floppyparm1 = CALLBACK_Allocate();
+	RealSetVec(0x1E,CALLBACK_RealPointer(floppyparm0));
+	updateFloppyDPT();
+#endif
 
 	PhysPt dp0physaddr=CALLBACK_PhysPointer(diskparm0);
 	PhysPt dp1physaddr=CALLBACK_PhysPointer(diskparm1);
