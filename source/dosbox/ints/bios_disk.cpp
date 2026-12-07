@@ -26,6 +26,7 @@
 #include "dos_inc.h" /* for Drives[] */
 #include "../dos/drives.h"
 #include "mapper.h"
+#include "fio_worker.h"
 
 
 
@@ -137,6 +138,7 @@ bool getSwapRequest(void) {
 void swapInNextDisk(bool pressed) {
 	if (!pressed)
 		return;
+	FIOW_WaitIdleHost();
 	DriveManager::CycleAllDisks();
 	/* Hack/feature: rescan all disks as well */
 	LOG_MSG("Diskcaching reset for normal mounted drives.");

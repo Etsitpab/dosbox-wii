@@ -38,6 +38,7 @@
 #include "control.h"
 #include "inout.h"
 #include "dma.h"
+#include "fio_worker.h"
 #ifdef DOSBOX_WII
 #include "storage.h"
 #endif
@@ -63,6 +64,7 @@ void MSCDEX_SetCDInterface(int intNr, int forceCD);
 static Bitu ZDRIVE_NUM = 25;
 
 const char* UnmountHelper(char umount) {
+	FIOW_WaitIdleHost();
 	int i_drive;
 	if (umount < '0' || umount > 3+'0')
 		i_drive = toupper(umount) - 'A';
@@ -1170,6 +1172,7 @@ void RESCAN::Run(void)
 			drive  = temp_line[0] - 'a';
 		}
 	}
+	FIOW_WaitIdleHost();
 	// Get current drive
 	if (all) {
 		for(Bitu i =0; i<DOS_DRIVES;i++) {
