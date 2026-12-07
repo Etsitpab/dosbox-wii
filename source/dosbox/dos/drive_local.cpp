@@ -29,12 +29,16 @@
 #include "support.h"
 #include "cross.h"
 #include "inout.h"
+#include "fio_worker.h"
 #if defined(__WIIU__)
 #include "timer.h"
 #include "wb_cache.h"
 
 void DOS_WbCacheCloseAll(void) { wb_closeall(); }
-void DOS_WbCacheTick(void) { wb_idle_close(GetTicks()); }
+void DOS_WbCacheTick(void) {
+	if (FIOW_Busy()) return;
+	wb_idle_close(GetTicks());
+}
 #endif
 
 
@@ -497,6 +501,14 @@ localDrive::~localDrive() {
 }
 
 
+/* Fake harddrive motion. Inspector Gadget with soundblaster compatible */
+/* Same for Igor */
+/* hardrive motion => unmask irq 2. Only do it when it's masked as unmasking is realitively heavy to emulate */
+static void local_hd_motion(void) {
+	Bit8u mask = IO_Read(0x21);
+	if(mask & 0x4 ) IO_Write(0x21,mask&0xfb);
+}
+
 //TODO Maybe use fflush, but that seemed to fuck up in visual c
 bool localFile::Read(Bit8u * data,Bit16u * size) {
 	if ((this->flags & 0xf) == OPEN_WRITE) {	// check if file opened in write-only mode
@@ -506,11 +518,7 @@ bool localFile::Read(Bit8u * data,Bit16u * size) {
 	if (last_action==WRITE) fseek(fhandle,ftell(fhandle),SEEK_SET);
 	last_action=READ;
 	*size=(Bit16u)fread(data,1,*size,fhandle);
-	/* Fake harddrive motion. Inspector Gadget with soundblaster compatible */
-	/* Same for Igor */
-	/* hardrive motion => unmask irq 2. Only do it when it's masked as unmasking is realitively heavy to emulate */
-	Bit8u mask = IO_Read(0x21);
-	if(mask & 0x4 ) IO_Write(0x21,mask&0xfb);
+	FIOW_AfterJob(local_hd_motion);
 	return true;
 }
 
